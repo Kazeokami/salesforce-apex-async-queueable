@@ -22,13 +22,20 @@ Apex (Queueable interface, test class), SOQL, the standard Account object, built
 
 The unit test passes with zero failures and 100% coverage on the Queueable (6 of 6 lines), past the 75% deployment threshold.
 
+![100% code coverage in the Developer Console](docs/test-coverage.png)
+
 ## Repository structure
 
 Files live under `force-app/main/default/classes/`: `AccountReviewQueueable.cls` (the job) and `AccountReviewQueueableTest.cls` (its test), each with a `.cls-meta.xml` so it deploys via SFDX.
 
 ## What I learned
 
-- **Queueable + `execute`:** implementing the `Queueable` interface is a contract — I promise an `execute` method, and Salesforce runs it in the background. I never call it directly; I enqueue it with `System.enqueueJob`.
-- **Async runs separately:** after enqueuing, the work runs in its own background transaction — its debug doesn't appear in the enqueue's log. I verify it worked by checking the *outcome* (querying the records), not by watching it run.
-- **Testing async:** an enqueued job won't run during a test unless I enqueue it inside `Test.startTest()/Test.stopTest()` — `stopTest()` forces it to finish so I can assert the result. Without it, the test ends before the job runs.
-- **Bulk-safe by default:** query once, loop in memory, one DML — so it handles 1 or 200 records the same and never hits governor limits.
+The thing that clicked hardest: async code doesn't behave like the rest of Apex. When I enqueued the job, the log showed nothing — no update, no debug — and my first thought was "it's broken." It wasn't. The work just runs later, in its own background transaction. So with async you don't *watch* it happen; you check the result afterward. I queried the accounts and saw they'd changed — that's how I knew it worked.
+
+A few things I now actually understand, not just memorized:
+
+- **Queueable is a promise.** Writing `implements Queueable` means I'm agreeing to provide an `execute` method, and in return Salesforce knows how to run it in the background. I never call `execute` myself — I hand the job over with `System.enqueueJob` and let the platform run it when it's ready.
+- **Testing async tripped me up until it didn't.** A queued job won't even run during a test unless you wrap the enqueue in `Test.startTest()` / `Test.stopTest()`. `stopTest()` is the line that does the magic — it forces the job to finish right there, so on the next line I can actually check the result. Without it, the test ends before the job runs and the asserts fail for no obvious reason.
+- **Bulk-safe isn't optional.** Query once, change the records in memory, save them in a single DML after the loop — so it doesn't matter if it's 1 record or 200, it behaves the same and never hits governor limits.
+
+I also made sure I understood it by breaking it on purpose: I switched the rule from "Cold" to "Warm," re-ran it, and watched the data change. That's when it stopped being theory.
